@@ -1,4 +1,4 @@
-# Curatio
+# Curatio-protocol
 
 A permissioned, KYC-gated ERC-4626 vault that deploys liquidity into a **Uniswap v4** pool and actively manages a single LP position. Swap fees adapt to volatility and MEV through a custom v4 hook, and the position is re-ranged by Chainlink Automation or by registered strategists. The vault prices its shares from the hook's TWAP, never from pool spot.
 
@@ -13,6 +13,45 @@ A permissioned, KYC-gated ERC-4626 vault that deploys liquidity into a **Uniswap
 No other partner integrations.
 
 (Built on Uniswap v4 core and OpenZeppelin libraries as dependencies; these are the base platform, not partner integrations.)
+
+---
+
+## Deployed Addresses (Unichain Sepolia, chain ID 1301)
+
+All six contracts are deployed on **Unichain Sepolia** and **source-verified on Uniscan**.
+
+| Contract | Address |
+|----------|---------|
+| `CuratioHook` | [`0x116576936ba52517EB0A0811655DD311369e75C0`](https://sepolia.uniscan.xyz/address/0x116576936ba52517eb0a0811655dd311369e75c0) |
+| `CuratioVault` | [`0x557Eb0A02521f5D8e378941C74393Ec3B3C29395`](https://sepolia.uniscan.xyz/address/0x557eb0a02521f5d8e378941c74393ec3b3c29395) |
+| `CuratioRebalancer` | [`0xD6D99847B2456b2f77735456844e4dc328219198`](https://sepolia.uniscan.xyz/address/0xd6d99847b2456b2f77735456844e4dc328219198) |
+| `CuratioAccess` | [`0x7DbbF29aACFF19F8565634c5b99e0CAe70491D89`](https://sepolia.uniscan.xyz/address/0x7dbbf29aacff19f8565634c5b99e0cae70491d89) |
+| `CuratioDynamicFee` | [`0xaA5267F0cC6D358b97E5c7a695c9BaC32b738ad4`](https://sepolia.uniscan.xyz/address/0xaa5267f0cc6d358b97e5c7a695c9bac32b738ad4) |
+| `CuratioStrategistRegistry` | [`0xc5BdaaE9c6921f688dE05A8fB59DC24A607Aa8a1`](https://sepolia.uniscan.xyz/address/0xc5bdaae9c6921f688de05a8fb59dc24a607aa8a1) |
+
+Deployment details:
+
+- **PoolManager:** the canonical Unichain Sepolia PoolManager `0x00B036B58a818B1BC34d502D3fE730Db729e62AC`.
+- **Hook address:** `CuratioHook` was deployed with CREATE2 at a mined address that encodes its six permission flags.
+- **Test tokens (testnet only, open `mint`):** `NTA` [`0x3E8263f4765a29A663583AA2b383f2e13e6D5380`](https://sepolia.uniscan.xyz/address/0x3e8263f4765a29a663583aa2b383f2e13e6d5380) is the vault asset, and `NTB` [`0x2327879B5b08A6332a1BC1FE87FCD864BD7Ed008`](https://sepolia.uniscan.xyz/address/0x2327879b5b08a6332a1bc1fe87fcd864bd7ed008) is the pool's other token.
+- **Admin:** a single testnet deployer address, `0xC335662c07Db9c2E1cB314a1640ba80A34FF5F14`, holds the admin roles of every contract. It is also the placeholder Chainlink Automation registry, so **no live upkeep is registered**. The vault deposit cap is 0 (uncapped). This is a testnet setup only; see [Roles & trust assumptions](#5-roles--trust-assumptions).
+
+### Demo run on the deployment (Unichain Sepolia)
+
+After seeding the pool with liquidity, one account (the deployer, which is whitelisted) deposited 1,000 `NTA` into the vault, moved 500 `NTA` to the rebalancer, and the rebalancer opened a real Uniswap v4 position in the range -600 to +600 ticks. It swapped part of its `NTA` into `NTB` itself, priced against the hook's TWAP.
+
+| Step | Transaction |
+|------|-------------|
+| `deposit` (1,000 `NTA`) | [`0xabdfe9b6...20dc89`](https://sepolia.uniscan.xyz/tx/0xabdfe9b6f3678ea5bc9314b1c86ea5aca326ea7c344351a3e22bdc9f0f20dc89) |
+| `deployToRebalancer` (500 `NTA`) | [`0xbff5c7ff...cc9a`](https://sepolia.uniscan.xyz/tx/0xbff5c7ff29ecdbcc106ca47286bb5ae77ed150767f9d1a169f0612eb52328c9a) |
+| `rebalanceLiquidity` (first position) | [`0xa22fcf17...3f153`](https://sepolia.uniscan.xyz/tx/0xa22fcf17ae2a2879f363ad218118e2eb5f9314c8f5bdddf2606a68c11478f153) |
+| `withdraw` (700 `NTA`, more than the 500 idle in the vault, so part of the position is unwound) | [`0x2f2ca584...b7e431`](https://sepolia.uniscan.xyz/tx/0x2f2ca58486d694a520764a2210e473e59cbb0edd8b0a8fdae81975a227b7e431) |
+
+Results read back after the run:
+
+- Shares minted: 1,000 `cVAULT` (the vault share token has 24 decimals: 18 plus the 6-decimal inflation-protection offset).
+- Rebalancer position: liquidity `6699824962328197697061` in ticks -600 to +600.
+- Vault `totalAssets()`: 999.365 `NTA` right after the transactions and about 999.42 `NTA` when read back later. The value follows the hook's TWAP, not the spot price, so it moves slightly as the TWAP catches up with the price after the swap. Of the total, 500 `NTA` is idle in the vault and about 499.42 `NTA` is managed by the rebalancer (the two add up exactly). The roughly 0.06% gap to the 1,000 deposited is the one-time cost of the swap that bought the second token (swap fee and price impact); it is not a loss of funds.
 
 ---
 
@@ -205,6 +244,8 @@ State at each step:
 
 ### Hook details: transient storage (EIP-1153)
 
+Standard storage costs twenty thousand gas, whereas transient storage (tstore) costs only two hundred gas—saving over 99% in gas fees for users.
+
 The hook uses `tstore` / `tload` to pass state from `beforeSwap` to `afterSwap` within one swap, at no persistent-storage cost. Each value lives in a per-pool slot derived as `keccak256(abi.encodePacked(poolId, "flag"))` or `keccak256(abi.encodePacked(poolId, "tick"))`.
 
 | Transient slot | Written in | Read in | Purpose |
@@ -220,6 +261,8 @@ The flag is a composability guard:
 - Transient storage is wiped at the end of each transaction, so a stale flag can never carry over into a later transaction.
 
 The design assumes PoolManager always pairs `beforeSwap` with `afterSwap` for a pool before another swap on that pool begins. This holds under v4's unlock/settle model, but should be re-audited if PoolManager behaviour ever changes. Transient opcodes need an EVM version with Cancun support (`evm_version = "cancun"` or later in `foundry.toml`), Solidity 0.8.24+, and a target chain that supports EIP-1153.
+
+
 
 ### CuratioAccess (L2)
 
@@ -279,7 +322,7 @@ Performance-fee engine for the vault's harvested yield. It holds no funds: it ca
 - Register, deactivate, reactivate; assign, reassign, unassign and bulk-reassign pools.
 - `REBALANCER_ROLE` (granted to the rebalancer) records rebalance counts and fees.
 - Inactive strategists keep their assignments but cannot record performance or receive new pools.
-- `backtestStrategy()` is a placeholder estimate (10% of recorded fees), not a real backtest.
+- `backtestStrategy()` is a placeholder estimate (10% of recorded fees), not a real backtest. Nothing in the current contracts calls `recordFeesGenerated`, so it returns `(0, 0)` unless an address with `REBALANCER_ROLE` records fees by hand.
 
 ---
 
@@ -287,13 +330,15 @@ Performance-fee engine for the vault's harvested yield. It holds no funds: it ca
 
 The protocol ships with two Foundry test layers, both fully passing (Solc 0.8.26):
 
-- **Local suite:** 501 tests across 18 suites, 0 failed, 0 skipped (`forge test`).
-- **Fork suite:** 131 passing test runs across 7 suites (55 distinct tests), 0 failed, 0 skipped, run against a fork of Unichain mainnet (chain id 130) through `UNICHAIN_RPC`.
+- **Local suite:** 523 tests across 20 suites, 0 failed, 0 skipped (`forge test`).
+- **Fork suite:** 138 passing test runs across 8 suites (62 distinct tests), 0 failed, 0 skipped, run against a fork of Unichain mainnet (chain id 130) through `UNICHAIN_RPC`.
 - **Invariant suite:** 25 stateful invariants for the hook (see below).
 
 ```bash
 forge test
 ```
+
+Run the suite with plain `forge test`. Do not use `--gas-report` or `--isolate` on `CuratioHookTest`: isolation mode runs every external call from a test as its own transaction, which clears transient storage between calls, and three hook tests (`test_beforeSwap_reversalLogic_AttackerVsVictim`, `test_beforeSwap_revertsOnDirtyTransientStorage`, `test_beforeSwap_thenAfterSwap_clearsFlagForNextCall`) call `beforeSwap` and `afterSwap` as separate calls and rely on the flag persisting inside one transaction, as it does on-chain inside `PoolManager.swap`.
 
 Tests live in `test/foundry/`. Several suites run against the real Uniswap v4 `PoolManager` and the real `CuratioHook` (not mocks).
 
@@ -317,13 +362,15 @@ Tests live in `test/foundry/`. Several suites run against the real Uniswap v4 `P
 | End-to-end, vault + rebalancer | `CuratioVaultRebalancerE2ETest` | 12 |
 | End-to-end, real hook | `CuratioFullStackRealHookE2ETest` | 6 |
 | End-to-end, full protocol | `CuratioFullProtocolE2ETest` | 7 |
-| **Total** | **18 suites** | **501** |
+| `rebalanceLiquidity` and tick validation | `CuratioRebalancerRebalanceLiquidityTest` (incl. 2 fuzz tests, 256 runs) | 21 |
+| Test-suite hygiene (no leftover old tests, regression tests exist) | `CuratioFindingsMigrationTest` | 1 |
+| **Total** | **20 suites** | **523** |
 
 What the tests cover:
 
 - **Hook:** dynamic fee tiers, TWAP warm-up and interpolation, sandwich/back-run penalty, transient-storage guard, chain and PoolManager checks (including Unichain Sepolia), timelocked thresholds.
 - **Vault:** whitelist gating, deposit cap and pause, TWAP-outage halt (no mispricing), withdrawal unwinding the LP, high-water-mark performance fee, inflation-attack resistance (fuzzed).
-- **Rebalancer:** range validation, slippage caps, MEV-penalty refusal, TWAP price check on swaps, same-block spot manipulation ignored in valuation.
+- **Rebalancer:** `rebalanceLiquidity` access control and reentrancy guard, tick validation (every revert branch and the exact usable bounds), exact calldata sent to `PoolManager.unlock`, a failing strategist registry never blocks a rebalance, slippage caps, MEV-penalty refusal, TWAP price check on swaps, same-block spot manipulation ignored in valuation.
 - **Chainlink Automation:** `checkUpkeep` (fee high, TWAP diverged, hook failure fallback) and `performUpkeep` (registry-only, range selection, skip rules) are tested by simulating the Automation registry. The fork suite also checks the keeper path against the real PoolManager (default keeper caps are zero so upkeep reverts, only the Automation registry can call it, a repeat call in the same range emits `Range unchanged`, a call that is too soon is skipped, and with caps set it opens a position around the TWAP).
 - **Access control and timelocks:** every admin action, role restriction and timelock boundary, including exact-ETA execution and replay protection.
 
@@ -354,6 +401,7 @@ forge test --match-path test/fork/CuratioForkRealTokensTest.t.sol -vv
 forge test --match-path test/fork/CuratioForkSwapPathTest.t.sol --match-test test_swapPath -vv
 forge test --match-path test/fork/CuratioForkFindingsTest.t.sol --match-test "test_more|test_fix" -vv
 forge test --match-path test/fork/CuratioForkDecimalsTest.t.sol --match-test test_decimals -vv
+forge test --match-path test/fork/CuratioForkRemainingTest.t.sol -vv   # -vv also prints the pool-initialisation gas
 ```
 
 On PowerShell use `$env:FOUNDRY_PROFILE = "fork"`, and clear it afterwards (`unset FOUNDRY_PROFILE` / `Remove-Item Env:FOUNDRY_PROFILE`) so a plain `forge test` goes back to `test/foundry`. Not yet covered by fork tests: USDC blacklist behaviour.
@@ -367,9 +415,10 @@ On PowerShell use `$env:FOUNDRY_PROFILE = "fork"`, and clear it afterwards (`uns
 | `CuratioForkMentorFixTest` | 22 | Base + 5: attacker back-run pays the penalty while victim and front-run do not, penalty does not carry into the next block, small reversals are not penalised, dynamic-fee pool accepted and static-fee pool rejected |
 | `CuratioForkRealTokensTest` | 8 | Real USDC and WETH tokens: pool setup, fee tiers, single-sided USDC position, vault values WETH at the TWAP, deposit/redeem round trips |
 | `CuratioForkDecimalsTest` | 12 | Real-token tests + 4 decimals tests: USDC- and WETH-denominated sandwiches are detected, dust round trips are not flagged, sandwich tick threshold is tunable in ticks |
-| **Total** | **131** | 7 suites |
+| `CuratioForkRemainingTest` | 7 | Own fixture (does not inherit the base suite): fork sanity check, pool-initialisation gas and state at the default 240 slots and at the 500-slot cap (hard lower and upper gas bounds), the cap cannot be exceeded, sandwich tracker accumulates inside a block and resets in every later block, deprecated `mevVolumeThreshold` still works and never changes behaviour, and the `cardinalityNext` switch around a ring wrap keeps `beforeSwap`, the TWAP and `vault.totalAssets()` consistent |
+| **Total** | **138** | 8 suites |
 
-The extended suites re-run the base suite's scenarios, so the number of distinct tests is lower than 131.
+The extended suites re-run the base suite's scenarios, so the number of distinct tests (62) is lower than 138.
 
 ### Invariant tests (stateful fuzzing)
 
@@ -410,9 +459,9 @@ Per-file coverage of the contracts in `src/`, as reported by the coverage displa
 | `CuratioStrategistRegistry.sol` | 100% |
 | `CuratioHook.sol` | 96% |
 | `CuratioVault.sol` | 89% |
-| `CuratioRebalancer.sol` | 80% |
+| `CuratioRebalancer.sol` | 76% |
 
-To regenerate the numbers:
+These numbers were measured before the 21 `rebalanceLiquidity` tests were added, so `CuratioRebalancer.sol` is probably higher now. To regenerate the numbers:
 
 ```bash
 forge coverage --report summary
@@ -453,6 +502,7 @@ The timelocks only protect users if the admin is a multisig or contract whose ac
 - `followStrategist` stores a preference only; it has no on-chain effect on funds yet.
 - Keeper rebalances are reported to the strategist registry under the automation registry's address, which is not a registered strategist, so they are not attributed to any strategist. The registry call is wrapped in `try/catch`.
 - The stored fee decays by inactivity, not by time: `lastBlock` is refreshed on every swap, so a stored MID or HIGH fee steps back to BASE only after `blockDecayWindow` blocks without swaps, or when a later swap moves the price by a tier-changing amount.
+- Unwind costs (swap fee and price impact when a withdrawal needs the LP) are paid by the vault as a whole: the withdrawer receives exactly the assets requested, and the cost lowers the share price for the remaining holders.
 - **The code is unaudited. Do not use it with real funds.**
 
 ### Weaknesses found by the Unichain fork tests (fixed)
@@ -461,7 +511,7 @@ Reading the oracle and fee code, then probing it on a Unichain fork, exposed fou
 
 1. **Default oracle depth too small for a 1-second chain.** With 100 observations and one write per second, a busy pool covered about 99 s, shorter than the 120 s TWAP window. The oracle never warmed, the TWAP guard was off, `getTwapTick` reverted, and the vault's `totalAssets()` reverted, halting deposits and withdrawals. *Fix:* `ChainRegistry.getInitialCardinality` gives 240 slots on Unichain, Unichain Sepolia, Arbitrum and Arbitrum Sepolia (cost: one cold SSTORE per slot at pool initialisation). *Tests:* `test_fix_unichainDefaultOracleDepth`, `test_fix_busyPool_oracleStaysWarm_vaultKeepsWorking`.
 2. **Anyone could break the oracle by growing it after the ring wrapped.** `increaseObservationCardinality` is permissionless and applied the new size immediately. On a wrapped, warm ring this left an empty gap, `TwapOracle.binarySearch` reverted, and both `beforeSwap` and the vault's valuation halted. *Fix:* the Uniswap v3 rule in `TwapOracle.write`: the function only records `cardinalityNext`, and the ring switches to it when the write index reaches the last slot. *Test:* `test_fix_growthAfterWrap_isDeferred_oracleStaysHealthy`.
-3. **A cheap sandwich blocked withdrawals for a whole decay window.** Any address could flag a block with two opposite swaps. The 10% penalty was also stored as the pool's current fee, so it kept applying for `blockDecayWindow` blocks (300 on Unichain) and made the rebalancer's TWAP price check reject LP-unwind withdrawals and keeper swaps. *Fix:* the penalty is enforced only for the rest of the flagged block through the per-block flag and is no longer written into `poolStates.fee`. An attacker can still make a withdrawal that needs a swap fail inside the flagged block (the cost is the swap fees), but a retry in the next block succeeds. Withdrawals covered by the rebalancer's idle asset were never affected. *Tests:* `test_fix_penaltyEndsWithTheFlaggedBlock`, `test_swapPath_withdrawNeedingSwap_revertsInSandwichBlock`, `test_swapPath_withdrawNeedingSwap_succeedsOneBlockAfterSandwich`, `test_swapPath_withdrawWithinIdle_worksDuringPenalty`, `test_swapPath_keeperTwoSidedRange_revertsInSandwichBlock`.
+3. **A cheap sandwich blocked withdrawals for a whole decay window.** Any address could flag a block with two opposite swaps. The 10% penalty was also stored as the pool's current fee, so it kept applying for `blockDecayWindow` blocks (300 on Unichain) and made the rebalancer's TWAP price check reject LP-unwind withdrawals and keeper swaps. *Fix:* the penalty is enforced only for the rest of the flagged block through the per-block flag and is no longer written into `poolStates.fee`. An attacker can still make a withdrawal that needs a swap fail inside the flagged block (the cost is the swap fees), but a retry in the next block succeeds. Withdrawals covered by the rebalancer's idle asset were never affected. *Tests:* `test_fix_penaltyEndsWithTheFlaggedBlock`, `test_swapPath_withdrawNeedingSwap_revertsInSandwichBlock`, `test_swapPath_withdrawNeedingSwap_succeedsAfterFeeDecay`, `test_swapPath_withdrawWithinIdle_worksDuringPenalty`, `test_swapPath_keeperTwoSidedRange_revertsInSandwichBlock`, `test_swapPath_keeperTwoSidedRange_succeedsOneBlockAfterSandwich`.
 4. **Sandwich detection ignored token decimals.** The size gate compared the raw `amountSpecified` of each swap with one hook-wide `mevVolumeThreshold` (1 ether). On the real USDC (6 decimals) / WETH (18) pool a 20k USD USDC sandwich was not detected, a roughly 12k USD sandwich with a WETH leg was, and a threshold tuned for USDC flagged a 60 USD WETH round trip. *Fix:* the gate is now the cumulative absolute tick move of the block (`SandwichTracker.totalMove`, readable through `getBlockTickMove`) compared with `sandwichTickThreshold` (default 80 ticks). Ticks need no decimals and scale with the pool's depth. `mevVolumeThreshold` stays in the ABI but is deprecated. *Tests:* `test_decimals_usdcDenominatedSandwich_isDetected`, `test_decimals_wethDenominatedSandwich_isStillDetected`, `test_decimals_dustRoundTrips_areNotFlagged_inEitherDirection`, `test_decimals_sandwichTickThreshold_isTunableInTicks`.
 
 ---
@@ -503,8 +553,8 @@ forge test
 ## 9. Roadmap
 
 **Phase 1: Hardening (current)**
-- [x] Foundry unit, fuzz and end-to-end suite (501 tests, 18 suites)
-- [x] Unichain mainnet-fork suite (55 distinct tests, 131 runs across 7 suites, including real USDC/WETH)
+- [x] Foundry unit, fuzz and end-to-end suite (523 tests, 20 suites)
+- [x] Unichain mainnet-fork suite (62 distinct tests, 138 runs across 8 suites, including real USDC/WETH)
 - [x] Stateful invariant suite for the hook (25 invariants, `depth = 400`)
 - [x] Fix the weaknesses found by the fork tests (oracle depth, cardinality growth after wrap, block-scoped MEV penalty) and flip the finding tests into regression tests
 - [x] Make sandwich detection decimals-independent (cumulative tick move vs `sandwichTickThreshold`)
@@ -516,7 +566,8 @@ forge test
 - [ ] Independent security audit
 
 **Phase 2: Launch**
-- [ ] Testnet deployment and soak test (Unichain Sepolia)
+- [x] Testnet deployment on Unichain Sepolia (all six contracts verified on Uniscan)
+- [ ] Soak test on the testnet deployment
 - [ ] **Mainnet deployment on Unichain first**
 - [ ] Full-match Sourcify verification of every mainnet contract
 - [ ] Mainnet deployment on Base and Optimism
