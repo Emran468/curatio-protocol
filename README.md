@@ -539,6 +539,13 @@ Ethereum, Base, Optimism, Arbitrum, Unichain and their testnets (Sepolia, Base S
 Requirements: [Foundry](https://book.getfoundry.sh/), Solidity `^0.8.26`, and the OpenZeppelin, Uniswap v4-core and Chainlink contract dependencies.
 
 ```bash
+foundry.toml
+[profile.default]
+solc = "0.8.26"
+evm_version = "cancun"
+test = "test/foundry"
+If the build asks for it, also add via_ir = true.
+
 git clone https://github.com/Emran468/curatio-protocol
 cd curatio-protocol
 forge install
