@@ -6,6 +6,18 @@ A permissioned, KYC-gated ERC-4626 vault that deploys liquidity into a **Uniswap
 
 ---
 
+## Frontend
+
+| | |
+|---|---|
+| **App** | [https://curatio-protocol.vercel.app](https://curatio-protocol.vercel.app) |
+| **Network** | Unichain Sepolia (chain ID 1301) |
+| **Hosting** | Vercel |
+
+The frontend talks to the contracts listed under [Deployed Addresses](#deployed-addresses-unichain-sepolia-chain-id-1301). Deposits and withdrawals require a whitelisted wallet (`CuratioAccess`), and the test tokens `NTA` and `NTB` have an open `mint` on testnet. Like the contracts, the frontend is a prototype and **must not be used with real funds**.
+## Acknowledgments
+
+Thanks to the Atrium Academy team, especially Regina (Program Coordinator), for feedback on the frontend design, which shaped [describe the change, e.g. the dashboard layout / deposit flow].
 ## Partner Integrations
 
 - **Chainlink Automation**: `CuratioRebalancer` implements `AutomationCompatibleInterface` (`checkUpkeep` / `performUpkeep`). A Chainlink keeper triggers rebalances when the hook's dynamic fee rises to the mid-volatility tier or the pool tick diverges from the TWAP. Only the registered `automationRegistry` can call `performUpkeep`. The integration is covered by unit and end-to-end tests that simulate the Automation registry (see Testing).
